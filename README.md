@@ -1,6 +1,13 @@
-# Аналитические витрины интернет-магазина
+# Домашние задания по Data Engineering
 
-Домашнее задание по DE, лекция 5.
+В репозитории два задания на данных интернет-магазина:
+
+- ДЗ1 — аналитические витрины в Greenplum с помощью dbt.
+- ДЗ2 — загрузки и витрина заказов на Spark с хранением в MinIO.
+
+Оба задания используют исходные таблицы PostgreSQL, но запускаются в разных Docker-окружениях.
+
+## ДЗ1. Greenplum и dbt
 
 За основу взят проект с семинара. Данные интернет-магазина сначала хранятся в PostgreSQL, затем через loader попадают в Greenplum. Дальше с помощью dbt из них собираются аналитические витрины.
 
@@ -8,12 +15,11 @@
 
 `PostgreSQL → loader → Greenplum (raw) → dbt → analytics_marts`
 
-## Запуск
+### Запуск
 
 Из корня проекта:
 
 ```bash
-docker compose down -v
 docker compose up -d
 docker compose logs loader
 ```
@@ -35,7 +41,7 @@ docker compose run --rm --service-ports dbt docs serve --host 0.0.0.0 --port 808
 
 Открывается по адресу http://localhost:8080.
 
-## Модель данных
+### Модель данных
 
 Сделал две таблицы фактов и три измерения. Факты хранят информацию о заказах и их позициях, измерения — о клиентах, товарах и датах.
 
@@ -69,7 +75,7 @@ erDiagram
 
 Для клиентов дополнительно считаются количество подтверждённых заказов, общая выручка и первая покупка. Первая покупка определяется по времени успешной оплаты, а если оно совпадает — по `order_id`. Клиенты без покупок тоже остаются в измерении.
 
-## Хранение в Greenplum
+### Хранение в Greenplum
 
 Для фактов выбрал распределение по `order_id`, для небольших измерений — `replicated`.
 
@@ -101,7 +107,7 @@ where n.nspname = 'analytics_marts'
   and c.relkind = 'r';
 ```
 
-## Дополнительное задание
+### Дополнительное задание
 
 Выбрал вариант с инкрементальной моделью `fct_order_items`.
 
@@ -117,7 +123,7 @@ where n.nspname = 'analytics_marts'
 docker compose run --rm dbt run --full-refresh -s fct_order_items
 ```
 
-## Тесты
+### Тесты
 
 Для ключей добавлены `unique` и `not_null`, для внешних ключей — `relationships`. Статусы проверяются через `accepted_values`.
 
@@ -132,7 +138,7 @@ docker compose run --rm dbt run --full-refresh -s fct_order_items
 
 Оставил также проверку из семинара на то, что возвраты относятся только к возвращённым заказам.
 
-### Найденная ошибка в данных
+#### Найденная ошибка в данных
 
 У заказа `113` сумма составляет 200 рублей, но по нему прошло два успешных платежа по 200 рублей.
 
@@ -149,7 +155,7 @@ docker compose run --rm dbt run --full-refresh -s fct_order_items
 
 То есть сборка проходит, единственное предупреждение — как раз по этому заказу.
 
-## Проверка результатов
+### Проверка результатов
 
 После сборки получил следующие количества строк:
 
@@ -182,7 +188,7 @@ from analytics_marts.fct_order_items;
 
 Числа совпали с контрольными значениями из задания.
 
-## Документация
+### Документация
 
 Для моделей и колонок добавлены описания в YAML. Определение подтверждённой покупки вынесено в отдельный doc-блок.
 
@@ -191,3 +197,64 @@ from analytics_marts.fct_order_items;
 ![Lineage Graph](docs/lineage.png)
 
 Папки `target`, `logs` и `dbt_packages` в репозиторий не добавляются, они указаны в `.gitignore`.
+
+## ДЗ2. Spark и MinIO
+
+Во втором задании те же данные магазина загружаются из PostgreSQL через Spark. Результаты сохраняются в Parquet в бакете `de-course` в MinIO.
+
+`PostgreSQL → raw → staging → intermediate → marts`
+
+Скрипты лежат в папке `spark/`:
+
+- `raw` — семь исходных таблиц: `customers`, `orders`, `payments`, `events`, `products`, `product_categories`, `order_items`.
+- `staging` — `stg_orders` и `stg_payments`, приведение типов и дополнительные поля.
+- `intermediate` — `int_orders_with_payments`, объединение заказов с агрегированными платежами.
+- `marts` — `fct_orders`, итоговая таблица заказов без тестовых заказов.
+
+Справочники и позиции заказов перечитываются целиком. Для `orders`, `payments` и `events` первая загрузка полная, а при повторной обрабатывается окно `[load_date - 3 дня, load_date)`. Для `payments` также сохраняются записи без даты оплаты (`paid_at IS NULL`). Разделы Parquet перезаписываются динамически.
+
+### Окружение
+
+Для ДЗ2 используется Docker-окружение из `practice_7.zip` (материалы занятия 7). Оно не входит в этот репозиторий и должно лежать рядом с папкой `store_hse`:
+
+```text
+Codes/
+├── store_hse/
+└── practice_7/
+```
+
+В `practice_7/docker-compose.yaml` у сервиса `ubuntu-vm` папка проекта подключается так:
+
+```yaml
+- ../store_hse:/home/student/study/store_hse
+```
+
+Из папки `practice_7` запускается окружение:
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+В MinIO (`http://localhost:9001`) нужно создать бакет `de-course`. ДЗ1 и ДЗ2 используют разные compose-файлы; одновременно поднимать оба окружения необязательно.
+
+### Запуск и проверки
+
+В `spark_check/run_check.sh` собран последовательный запуск всех 11 загрузок с проверкой после каждого этапа. Команды выполняются из PowerShell или другого терминала на хосте, где запущен Docker:
+
+```bash
+docker exec ubuntu-vm bash /home/student/study/store_hse/spark_check/run_check.sh --load-date 2026-03-05 --log-file checks.log
+docker exec ubuntu-vm bash /home/student/study/store_hse/spark_check/run_check.sh --load-date 2026-03-06 --log-file checks.log
+```
+
+Для проверки повторного запуска вторую команду можно выполнить ещё раз. Логи складываются в `spark_check/checks.log` и не добавляются в Git.
+
+Отдельную таблицу тоже можно запускать вручную. Например, загрузка заказов:
+
+```bash
+docker exec -w /home/student/study/store_hse/spark/raw/orders ubuntu-vm bash orders.sh --load-date 2026-03-05
+```
+
+### Результат
+
+Проверил загрузки за 5 и 6 марта 2026 года, затем повторно запустил обработку за 6 марта. Все три прогона завершились сообщением `все проверки пройдены`, последний — с кодом `0`.
