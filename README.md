@@ -275,29 +275,34 @@ DAG `hw3_shop` запускается каждый день в 00:00 UTC и об
 
 ### Запуск
 
-Из папки `lakehouse/`:
+В папке `lakehouse`:
 
 ```bash
 docker compose up -d --build
 docker compose ps -a
-docker compose logs init-raw
 ```
 
-После успешного завершения `init-raw` нужно выполнить `sql/ddl.sql` в Trino (DBeaver: `localhost:8195`, пользователь `student`, каталог `iceberg`).
+После загрузки raw выполняем `sql/ddl.sql` в Trino.
 
-Airflow открывается на http://localhost:8194. В Admin → Connections нужно создать подключение `trino_shop` типа Trino: host `trino`, port `8080`, login `student`, schema `raw`, пустой пароль, Extra `{"catalog":"iceberg","timezone":"UTC"}`. После этого можно снять `hw3_shop` с паузы.
+Airflow доступен на http://localhost:8194, Trino — на localhost:8195.
+
+Подключение для DAG:
+
+```bash
+docker compose exec -T airflow airflow connections add trino_shop --conn-uri 'trino://student@trino:8080/raw?catalog=iceberg&timezone=UTC'
+```
+
+Включаем `hw3_shop`, остальные даты подтянутся автоматически за счёт `catchup`.
 
 ### Проверка
 
-После 133 успешных плановых запусков из `lakehouse/`:
+После выполнения всех 133 запусков:
 
 ```bash
-python -m pip install trino
-python report.py
+py -m pip install trino
+py report.py
 ```
 
-Ожидается 133 дня с `matches_source=true`, 135 заказов, 106 подтверждённых заказов, выручка 91620.00, 425 позиций, 40 клиентов и 13 товаров.
+Контрольные значения: 135 заказов, 106 подтверждённых, выручка 91620, 425 позиций заказов, 40 клиентов и 13 товаров.
 
-Для проверки повторного расчёта нужно в Grid выбрать `staging` за 6 марта, нажать Clear с включённым Downstream (без Past и Future), затем после успешного завершения всех пяти задач ещё раз запустить `python report.py`. Два отчёта должны совпасть.
-
-Оба файла `report_*.tsv` нужно сохранить в `lakehouse/`.
+Для проверки повторной загрузки сбрасываем `staging` за 6 марта вместе с downstream-задачами. После пересчёта ещё раз запускаем `report.py` и сравниваем отчёты.
